@@ -9,7 +9,7 @@
 
 **erero** is a simple err handling package designed to log errors with context and location.
 
-package name **erero** doesn't conflict with Go's standard `errors` package and famous packages like `github.com/pkg/errors` and `github.com/go-kratos/kratos/v2/errors`.
+package name **erero** doesn't conflict with Go's standard `errors` package and famous packages like `github.com/pkg/errors` and `github.com/go-kratos/kratos/v3/errors`.
 
 ---
 
@@ -238,3 +238,9 @@ Welcome to contribute to this project via submitting merge requests and reportin
 **Have Fun Coding with this package!** 🎉🎉🎉
 
 <!-- TEMPLATE (EN) END: STANDARD PROJECT FOOTER -->
+
+---
+
+## GitHub Stars
+
+[![Stargazers](https://starchart.cc/yylego/erero.svg?variant=adaptive)](https://starchart.cc/yylego/erero)

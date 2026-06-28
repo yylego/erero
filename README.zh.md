@@ -9,7 +9,7 @@
 
 **erero** 是一个简单的错误处理包，旨在记录错误并附带其上下文和位置。
 
-**erero** 包名避免与 Go 的标准 `errors` 包和知名包（如 `github.com/pkg/errors` 和 `github.com/go-kratos/kratos/v2/errors`）冲突。
+**erero** 包名避免与 Go 的标准 `errors` 包和知名包（如 `github.com/pkg/errors` 和 `github.com/go-kratos/kratos/v3/errors`）冲突。
 
 ---
 
@@ -238,3 +238,9 @@ MIT 许可证。详见 [LICENSE](LICENSE)。
 **祝你用这个包编程愉快！** 🎉🎉🎉
 
 <!-- TEMPLATE (ZH) END: STANDARD PROJECT FOOTER -->
+
+---
+
+## GitHub 标星点赞
+
+[![Stargazers](https://starchart.cc/yylego/erero.svg?variant=adaptive)](https://starchart.cc/yylego/erero)
