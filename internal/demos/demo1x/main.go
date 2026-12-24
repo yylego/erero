@@ -1,39 +1,31 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
+	"strconv"
 
 	"github.com/yylego/erero"
 )
 
-func sub1() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("wrong")
+func parseCount(text string) (int, error) {
+	count, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, erero.Errorf("parse count: %w", err)
 	}
-	return nil
-}
-
-func sub2() error {
-	if num := rand.IntN(100); num < 20 {
-		return erero.Errorf("wrong num=%d", num)
+	if count < 1 {
+		return 0, erero.New("count must be positive")
 	}
-	return nil
-}
-
-func run() error {
-	if err := sub1(); err != nil {
-		return erero.WithMessage(err, "sub1 is wrong")
-	}
-	if err := sub2(); err != nil {
-		return erero.WithMessagef(err, "sub2 is wrong")
-	}
-	return nil
+	return count, nil
 }
 
 func main() {
-	if err := run(); err != nil {
-		panic(erero.Wro(err))
+	count, err := parseCount("ten")
+	if err != nil {
+		if errors.Is(err, strconv.ErrSyntax) {
+			fmt.Println("Use digits to set the count.")
+		}
+		return
 	}
-	fmt.Println("success")
+	fmt.Println(count)
 }

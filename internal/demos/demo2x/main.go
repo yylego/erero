@@ -1,40 +1,31 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
-	"math/rand/v2"
+	"time"
 
 	"github.com/yylego/erero"
 )
 
-func readConfig() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("config file not found")
+func readTimeout(name string, data []byte) (time.Duration, error) {
+	var cfg struct {
+		Timeout string `json:"timeout"`
 	}
-	return nil
-}
-
-func initDatabase() error {
-	if rand.IntN(100) < 20 {
-		return erero.New("connection timeout")
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return 0, erero.Wrap(err, "decode config")
 	}
-	return nil
-}
-
-func setupApp() error {
-	if err := readConfig(); err != nil {
-		return erero.Wrap(err, "failed to read config")
+	timeout, err := time.ParseDuration(cfg.Timeout)
+	if err != nil {
+		return 0, erero.Wrapf(err, "parse timeout in %s", name)
 	}
-	if err := initDatabase(); err != nil {
-		return erero.Wrapf(err, "failed to init database with timeout=%ds", 30)
-	}
-	return nil
+	return timeout, nil
 }
 
 func main() {
-	if err := setupApp(); err != nil {
-		fmt.Printf("Setup failed: %+v\n", err)
+	timeout, err := readTimeout("config.json", []byte(`{"timeout":"30"}`))
+	if err != nil {
 		return
 	}
-	fmt.Println("App setup success")
+	fmt.Println(timeout)
 }

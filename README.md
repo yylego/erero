@@ -1,23 +1,31 @@
+<!-- TEMPLATE (EN) BEGIN: BADGES -->
+
 [![GitHub Workflow Status (branch)](https://img.shields.io/github/actions/workflow/status/yylego/erero/release.yml?branch=main&label=BUILD)](https://github.com/yylego/erero/actions/workflows/release.yml?query=branch%3Amain)
 [![GoDoc](https://pkg.go.dev/badge/github.com/yylego/erero)](https://pkg.go.dev/github.com/yylego/erero)
 [![Coverage Status](https://img.shields.io/coveralls/github/yylego/erero/main.svg)](https://coveralls.io/github/yylego/erero?branch=main)
-[![Supported Go Versions](https://img.shields.io/badge/Go-1.22--1.25-lightgrey.svg)](https://github.com/yylego/erero)
+[![Supported Go Versions](https://img.shields.io/badge/Go-1.22%2B-lightgrey.svg)](https://go.dev/)
 [![GitHub Release](https://img.shields.io/github/release/yylego/erero.svg)](https://github.com/yylego/erero/releases)
 [![Go Report Card](https://goreportcard.com/badge/github.com/yylego/erero)](https://goreportcard.com/report/github.com/yylego/erero)
 
+<!-- TEMPLATE (EN) CLOSE: BADGES -->
+
 # erero
 
-**erero** is a simple err handling package designed to log errors with context and location.
+**erero** creates, wraps and joins Go errors. Each function logs failures once at ERROR. A `nil` result produces no log.
 
-package name **erero** doesn't conflict with Go's standard `errors` package and famous packages like `github.com/pkg/errors` and `github.com/go-kratos/kratos/v3/errors`.
+Use erero at the point where you have enough context to log a failure. To avoid duplicate logs, pass the result back unchanged. Use `erero.Ero(err)` to log an existing cause without wrapping it.
+
+The default log points to the line that calls erero. Its message is the function name, such as `erero.Wrap`, and the `error` field holds the cause. To use a custom zap configuration, set it at startup with `zaplog.SetLog` and include `zap.AddCaller()` to keep source locations.
 
 ---
 
 <!-- TEMPLATE (EN) BEGIN: LANGUAGE NAVIGATION -->
+
 ## CHINESE README
 
 [中文说明](README.zh.md)
-<!-- TEMPLATE (EN) END: LANGUAGE NAVIGATION -->
+
+<!-- TEMPLATE (EN) CLOSE: LANGUAGE NAVIGATION -->
 
 ## Installation
 
@@ -25,153 +33,144 @@ package name **erero** doesn't conflict with Go's standard `errors` package and 
 go get github.com/yylego/erero
 ```
 
+## Function Selection
+
+| Function                       | Use case                                                             | Stack traces in the log                     |
+| ------------------------------ | -------------------------------------------------------------------- | ------------------------------------------- |
+| `New`                          | Report a failure with a fixed message                                | This line                                   |
+| `Errorf`                       | Report a failure with a formatted message, using `%w` to wrap causes | This line                                   |
+| `Wrap` / `Wrapf`               | Add context to a cause                                               | This line, plus the stack the cause carries |
+| `WithMessage` / `WithMessagef` | Add context to a cause                                               | The stack the cause carries                 |
+| `Wro`                          | Shorthand to add the message `wrong`                                 | The stack the cause carries                 |
+| `Ero`                          | Log a cause and return it unchanged                                  | The stack the cause carries                 |
+| `Join`                         | Combine multiple errors, such as `erero.Join(errs...)`               | None                                        |
+
 ## Example Usage
+
+`erero.Errorf` supports `%w` just like `fmt.Errorf` and adds a stack trace. Use `errors.Is` and `errors.As` to inspect the causes, even when the format includes multiple `%w` verbs.
 
 ```go
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
+	"strconv"
 
 	"github.com/yylego/erero"
 )
 
-func sub1() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("wrong")
+func parseCount(text string) (int, error) {
+	count, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, erero.Errorf("parse count: %w", err)
 	}
-	return nil
-}
-
-func sub2() error {
-	if num := rand.IntN(100); num < 20 {
-		return erero.Errorf("wrong num=%d", num)
+	if count < 1 {
+		return 0, erero.New("count must be positive")
 	}
-	return nil
-}
-
-func run() error {
-	if err := sub1(); err != nil {
-		return erero.WithMessage(err, "sub1 is wrong")
-	}
-	if err := sub2(); err != nil {
-		return erero.WithMessagef(err, "sub2 is wrong")
-	}
-	return nil
+	return count, nil
 }
 
 func main() {
-	if err := run(); err != nil {
-		panic(erero.Wro(err))
+	count, err := parseCount("ten")
+	if err != nil {
+		if errors.Is(err, strconv.ErrSyntax) {
+			fmt.Println("Use digits to set the count.")
+		}
+		return
 	}
-	fmt.Println("success")
+	fmt.Println(count)
 }
 ```
 
 ⬆️ **Source:** [Source](internal/demos/demo1x/main.go)
 
-### Error Wrapping
+### Wrapping with a stack trace
 
-This example shows how to wrap errors with stack traces using `Wrap` and `Wrapf`.
+`Wrap` and `Wrapf` add context and a stack trace to an existing cause. Here the timeout lacks a unit, so the log identifies the config file and the cause of the parsing failure.
 
 ```go
 package main
 
 import (
+	"encoding/json"
 	"fmt"
-	"math/rand/v2"
+	"time"
 
 	"github.com/yylego/erero"
 )
 
-func readConfig() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("config file not found")
+func readTimeout(name string, data []byte) (time.Duration, error) {
+	var cfg struct {
+		Timeout string `json:"timeout"`
 	}
-	return nil
-}
-
-func initDatabase() error {
-	if rand.IntN(100) < 20 {
-		return erero.New("connection timeout")
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return 0, erero.Wrap(err, "decode config")
 	}
-	return nil
-}
-
-func setupApp() error {
-	if err := readConfig(); err != nil {
-		return erero.Wrap(err, "failed to read config")
+	timeout, err := time.ParseDuration(cfg.Timeout)
+	if err != nil {
+		return 0, erero.Wrapf(err, "parse timeout in %s", name)
 	}
-	if err := initDatabase(); err != nil {
-		return erero.Wrapf(err, "failed to init database with timeout=%ds", 30)
-	}
-	return nil
+	return timeout, nil
 }
 
 func main() {
-	if err := setupApp(); err != nil {
-		fmt.Printf("Setup failed: %+v\n", err)
+	timeout, err := readTimeout("config.json", []byte(`{"timeout":"30"}`))
+	if err != nil {
 		return
 	}
-	fmt.Println("App setup success")
+	fmt.Println(timeout)
 }
 ```
 
 ⬆️ **Source:** [Source](internal/demos/demo2x/main.go)
 
-### Error Propagation
+### Context without a new stack trace
 
-This example demonstrates error propagation across multiple functions.
+`WithMessage` and `WithMessagef` preserve the cause without adding a stack trace. Here the validation functions return errors without logging. `processData` logs the failed check once.
 
 ```go
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
 
 	"github.com/yylego/erero"
 )
 
 func validateAge(age int) error {
 	if age < 0 {
-		return erero.Errorf("invalid age: %d", age)
+		return fmt.Errorf("invalid age: %d", age)
 	}
 	if age < 18 {
-		return erero.New("age too young")
+		return errors.New("minimum age is 18")
 	}
 	return nil
 }
 
 func validateScore(score int) error {
 	if score < 0 || score > 100 {
-		return erero.Errorf("invalid score: %d", score)
+		return fmt.Errorf("invalid score: %d", score)
 	}
 	return nil
 }
 
 func processData(age, score int) error {
 	if err := validateAge(age); err != nil {
-		return erero.WithMessage(err, "age validation failed")
+		return erero.WithMessage(err, "validate age")
 	}
 	if err := validateScore(score); err != nil {
-		return erero.WithMessage(err, "score validation failed")
+		return erero.WithMessage(err, "validate score")
 	}
 	return nil
 }
 
 func main() {
-	age := rand.IntN(25)
-	score := rand.IntN(120)
-
-	fmt.Printf("Processing: age=%d, score=%d\n", age, score)
-
-	if err := processData(age, score); err != nil {
-		fmt.Printf("Error: %v\n", erero.Wro(err))
+	if err := processData(20, 105); err != nil {
 		return
 	}
-	fmt.Println("Data processed success")
+	fmt.Println("Data accepted")
 }
 ```
 
@@ -180,20 +179,20 @@ func main() {
 ---
 
 <!-- TEMPLATE (EN) BEGIN: STANDARD PROJECT FOOTER -->
-<!-- VERSION 2025-09-26 07:39:27.188023 +0000 UTC -->
+<!-- VERSION 2025-11-25 03:52:28.131064 +0000 UTC -->
 
 ## 📄 License
 
-MIT License. See [LICENSE](LICENSE).
+MIT License - see [LICENSE](LICENSE).
 
 ---
 
-## 🤝 Contributing
+## 💬 Contact & Feedback
 
 Contributions are welcome! Report bugs, suggest features, and contribute code:
 
-- 🐛 **Found a mistake?** Open an issue on GitHub with reproduction steps
-- 💡 **Have a feature idea?** Create an issue to discuss the suggestion
+- 🐛 **Mistake reports?** Open an issue on GitHub with reproduction steps
+- 💡 **Fresh ideas?** Create an issue to discuss
 - 📖 **Documentation confusing?** Report it so we can improve
 - 🚀 **Need new features?** Share the use cases to help us understand requirements
 - ⚡ **Performance issue?** Help us optimize through reporting slow operations
@@ -212,11 +211,11 @@ New code contributions, follow this process:
 2. **Clone**: Clone the forked project (`git clone https://github.com/yourname/repo-name.git`).
 3. **Navigate**: Navigate to the cloned project (`cd repo-name`)
 4. **Branch**: Create a feature branch (`git checkout -b feature/xxx`).
-5. **Code**: Implement the changes with comprehensive tests
+5. **Code**: Implement the changes, with tests on the main use cases
 6. **Testing**: (Golang project) Ensure tests pass (`go test ./...`) and follow Go code style conventions
-7. **Documentation**: Update documentation to support client-facing changes and use significant commit messages
+7. **Documentation**: Update documentation to support client-facing changes
 8. **Stage**: Stage changes (`git add .`)
-9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`) ensuring backward compatible code
+9. **Commit**: Commit changes (`git commit -m "Add feature xxx"`)
 10. **Push**: Push to the branch (`git push origin feature/xxx`).
 11. **PR**: Open a merge request on GitHub (on the GitHub webpage) with detailed description.
 
@@ -237,10 +236,4 @@ Welcome to contribute to this project via submitting merge requests and reportin
 
 **Have Fun Coding with this package!** 🎉🎉🎉
 
-<!-- TEMPLATE (EN) END: STANDARD PROJECT FOOTER -->
-
----
-
-## GitHub Stars
-
-[![Stargazers](https://starchart.cc/yylego/erero.svg?variant=adaptive)](https://starchart.cc/yylego/erero)
+<!-- TEMPLATE (EN) CLOSE: STANDARD PROJECT FOOTER -->

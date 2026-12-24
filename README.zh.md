@@ -1,23 +1,31 @@
+<!-- TEMPLATE (ZH) BEGIN: BADGES -->
+
 [![GitHub Workflow Status (branch)](https://img.shields.io/github/actions/workflow/status/yylego/erero/release.yml?branch=main&label=BUILD)](https://github.com/yylego/erero/actions/workflows/release.yml?query=branch%3Amain)
 [![GoDoc](https://pkg.go.dev/badge/github.com/yylego/erero)](https://pkg.go.dev/github.com/yylego/erero)
 [![Coverage Status](https://img.shields.io/coveralls/github/yylego/erero/main.svg)](https://coveralls.io/github/yylego/erero?branch=main)
-[![Supported Go Versions](https://img.shields.io/badge/Go-1.22--1.25-lightgrey.svg)](https://github.com/yylego/erero)
+[![Supported Go Versions](https://img.shields.io/badge/Go-1.22%2B-lightgrey.svg)](https://go.dev/)
 [![GitHub Release](https://img.shields.io/github/release/yylego/erero.svg)](https://github.com/yylego/erero/releases)
 [![Go Report Card](https://goreportcard.com/badge/github.com/yylego/erero)](https://goreportcard.com/report/github.com/yylego/erero)
 
+<!-- TEMPLATE (ZH) CLOSE: BADGES -->
+
 # erero
 
-**erero** 是一个简单的错误处理包，旨在记录错误并附带其上下文和位置。
+**erero** 用于创建、包装和合并 Go 错误。每次调用返回非空错误时，记录一条 ERROR 日志。返回 `nil` 时不记录日志。
 
-**erero** 包名避免与 Go 的标准 `errors` 包和知名包（如 `github.com/pkg/errors` 和 `github.com/go-kratos/kratos/v3/errors`）冲突。
+在掌握足够上下文的位置调用 erero，外层直接返回这个错误即可，避免重复记录。若只需记录已有的错误并原样返回，使用 `erero.Ero(err)`。
+
+默认日志指向调用 erero 的那一行，标题是所用的函数名，如 `erero.Wrap`，错误原因在 `error` 字段里。使用自定义 zap 配置时，在启动阶段调用 `zaplog.SetLog`，并启用 `zap.AddCaller()` 保留调用位置。
 
 ---
 
 <!-- TEMPLATE (ZH) BEGIN: LANGUAGE NAVIGATION -->
+
 ## 英文文档
 
 [ENGLISH README](README.md)
-<!-- TEMPLATE (ZH) END: LANGUAGE NAVIGATION -->
+
+<!-- TEMPLATE (ZH) CLOSE: LANGUAGE NAVIGATION -->
 
 ## 安装
 
@@ -25,153 +33,144 @@
 go get github.com/yylego/erero
 ```
 
+## 函数选择
+
+| 函数                           | 使用场景                                 | 日志里的堆栈                       |
+| ------------------------------ | ---------------------------------------- | ---------------------------------- |
+| `New`                          | 用固定消息报告失败                       | 当前调用处                         |
+| `Errorf`                       | 用格式化消息报告失败，可用 `%w` 包装原因 | 当前调用处                         |
+| `Wrap` / `Wrapf`               | 给已有错误补充上下文                     | 当前调用处，加上原始错误自带的堆栈 |
+| `WithMessage` / `WithMessagef` | 给已有错误补充上下文                     | 原始错误自带的堆栈                 |
+| `Wro`                          | 简写，补充消息 `wrong`                   | 原始错误自带的堆栈                 |
+| `Ero`                          | 记录已有错误并原样返回                   | 原始错误自带的堆栈                 |
+| `Join`                         | 合并多个错误，如 `erero.Join(errs...)`   | 无                                 |
+
 ## 示例用法
+
+`erero.Errorf` 支持与 `fmt.Errorf` 相同的 `%w` 写法，并附带堆栈。即使格式串里有多个 `%w`，也能用 `errors.Is` 和 `errors.As` 检查各个原因。
 
 ```go
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
+	"strconv"
 
 	"github.com/yylego/erero"
 )
 
-func sub1() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("wrong")
+func parseCount(text string) (int, error) {
+	count, err := strconv.Atoi(text)
+	if err != nil {
+		return 0, erero.Errorf("parse count: %w", err)
 	}
-	return nil
-}
-
-func sub2() error {
-	if num := rand.IntN(100); num < 20 {
-		return erero.Errorf("wrong num=%d", num)
+	if count < 1 {
+		return 0, erero.New("count must be positive")
 	}
-	return nil
-}
-
-func run() error {
-	if err := sub1(); err != nil {
-		return erero.WithMessage(err, "sub1 is wrong")
-	}
-	if err := sub2(); err != nil {
-		return erero.WithMessagef(err, "sub2 is wrong")
-	}
-	return nil
+	return count, nil
 }
 
 func main() {
-	if err := run(); err != nil {
-		panic(erero.Wro(err))
+	count, err := parseCount("ten")
+	if err != nil {
+		if errors.Is(err, strconv.ErrSyntax) {
+			fmt.Println("Use digits to set the count.")
+		}
+		return
 	}
-	fmt.Println("success")
+	fmt.Println(count)
 }
 ```
 
 ⬆️ **源码:** [源码](internal/demos/demo1x/main.go)
 
-### 错误包装
+### 附带堆栈的错误包装
 
-此示例展示如何使用 `Wrap` 和 `Wrapf` 包装错误并添加堆栈跟踪。
+`Wrap` 和 `Wrapf` 给已有错误补充上下文和堆栈。示例里的超时时间缺少单位，日志会标明配置文件名和解析失败的原因。
 
 ```go
 package main
 
 import (
+	"encoding/json"
 	"fmt"
-	"math/rand/v2"
+	"time"
 
 	"github.com/yylego/erero"
 )
 
-func readConfig() error {
-	if rand.IntN(100) < 30 {
-		return erero.New("config file not found")
+func readTimeout(name string, data []byte) (time.Duration, error) {
+	var cfg struct {
+		Timeout string `json:"timeout"`
 	}
-	return nil
-}
-
-func initDatabase() error {
-	if rand.IntN(100) < 20 {
-		return erero.New("connection timeout")
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return 0, erero.Wrap(err, "decode config")
 	}
-	return nil
-}
-
-func setupApp() error {
-	if err := readConfig(); err != nil {
-		return erero.Wrap(err, "failed to read config")
+	timeout, err := time.ParseDuration(cfg.Timeout)
+	if err != nil {
+		return 0, erero.Wrapf(err, "parse timeout in %s", name)
 	}
-	if err := initDatabase(); err != nil {
-		return erero.Wrapf(err, "failed to init database with timeout=%ds", 30)
-	}
-	return nil
+	return timeout, nil
 }
 
 func main() {
-	if err := setupApp(); err != nil {
-		fmt.Printf("Setup failed: %+v\n", err)
+	timeout, err := readTimeout("config.json", []byte(`{"timeout":"30"}`))
+	if err != nil {
 		return
 	}
-	fmt.Println("App setup success")
+	fmt.Println(timeout)
 }
 ```
 
 ⬆️ **源码:** [源码](internal/demos/demo2x/main.go)
 
-### 错误传播
+### 仅补充上下文
 
-此示例展示错误在多个函数间的传播。
+`WithMessage` 和 `WithMessagef` 保留原始错误，不额外采集堆栈。示例里的校验函数只返回错误，由 `processData` 记录一次校验失败的原因。
 
 ```go
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
 
 	"github.com/yylego/erero"
 )
 
 func validateAge(age int) error {
 	if age < 0 {
-		return erero.Errorf("invalid age: %d", age)
+		return fmt.Errorf("invalid age: %d", age)
 	}
 	if age < 18 {
-		return erero.New("age too young")
+		return errors.New("minimum age is 18")
 	}
 	return nil
 }
 
 func validateScore(score int) error {
 	if score < 0 || score > 100 {
-		return erero.Errorf("invalid score: %d", score)
+		return fmt.Errorf("invalid score: %d", score)
 	}
 	return nil
 }
 
 func processData(age, score int) error {
 	if err := validateAge(age); err != nil {
-		return erero.WithMessage(err, "age validation failed")
+		return erero.WithMessage(err, "validate age")
 	}
 	if err := validateScore(score); err != nil {
-		return erero.WithMessage(err, "score validation failed")
+		return erero.WithMessage(err, "validate score")
 	}
 	return nil
 }
 
 func main() {
-	age := rand.IntN(25)
-	score := rand.IntN(120)
-
-	fmt.Printf("Processing: age=%d, score=%d\n", age, score)
-
-	if err := processData(age, score); err != nil {
-		fmt.Printf("Error: %v\n", erero.Wro(err))
+	if err := processData(20, 105); err != nil {
 		return
 	}
-	fmt.Println("Data processed success")
+	fmt.Println("Data accepted")
 }
 ```
 
@@ -180,23 +179,23 @@ func main() {
 ---
 
 <!-- TEMPLATE (ZH) BEGIN: STANDARD PROJECT FOOTER -->
-<!-- VERSION 2025-09-26 07:39:27.188023 +0000 UTC -->
+<!-- VERSION 2025-11-25 03:52:28.131064 +0000 UTC -->
 
 ## 📄 许可证类型
 
-MIT 许可证。详见 [LICENSE](LICENSE)。
+MIT 许可证 - 详见 [LICENSE](LICENSE)。
 
 ---
 
-## 🤝 项目贡献
+## 💬 联系与反馈
 
 非常欢迎贡献代码！报告 BUG、建议功能、贡献代码：
 
-- 🐛 **发现问题？** 在 GitHub 上提交问题并附上重现步骤
-- 💡 **功能建议？** 创建 issue 讨论您的想法
-- 📖 **文档疑惑？** 报告问题，帮助我们改进文档
+- 🐛 **问题报告？** 在 GitHub 上提交问题并附上重现步骤
+- 💡 **新颖思路？** 创建 issue 讨论
+- 📖 **文档疑惑？** 报告问题，帮助我们完善文档
 - 🚀 **需要功能？** 分享使用场景，帮助理解需求
-- ⚡ **性能瓶颈？** 报告慢操作，帮助我们优化性能
+- ⚡ **性能瓶颈？** 报告慢操作，协助解决性能问题
 - 🔧 **配置困扰？** 询问复杂设置的相关问题
 - 📢 **关注进展？** 关注仓库以获取新版本和功能
 - 🌟 **成功案例？** 分享这个包如何改善工作流程
@@ -212,11 +211,11 @@ MIT 许可证。详见 [LICENSE](LICENSE)。
 2. **克隆**：克隆 Fork 的项目（`git clone https://github.com/yourname/repo-name.git`）
 3. **导航**：进入克隆的项目（`cd repo-name`）
 4. **分支**：创建功能分支（`git checkout -b feature/xxx`）
-5. **编码**：实现您的更改并编写全面的测试
+5. **编码**：实现您的更改，并给主要用法写测试
 6. **测试**：（Golang 项目）确保测试通过（`go test ./...`）并遵循 Go 代码风格约定
-7. **文档**：为面向用户的更改更新文档，并使用有意义的提交消息
+7. **文档**：面向用户的更改需要更新文档
 8. **暂存**：暂存更改（`git add .`）
-9. **提交**：提交更改（`git commit -m "Add feature xxx"`）确保向后兼容的代码
+9. **提交**：提交更改（`git commit -m "Add feature xxx"`）
 10. **推送**：推送到分支（`git push origin feature/xxx`）
 11. **PR**：在 GitHub 上打开 Merge Request（在 GitHub 网页上）并提供详细描述
 
@@ -226,7 +225,7 @@ MIT 许可证。详见 [LICENSE](LICENSE)。
 
 ## 🌟 项目支持
 
-非常欢迎通过提交 Merge Request 和报告问题来为此项目做出贡献。
+非常欢迎通过提交 Merge Request 和报告问题来贡献此项目。
 
 **项目支持：**
 
@@ -237,10 +236,4 @@ MIT 许可证。详见 [LICENSE](LICENSE)。
 
 **祝你用这个包编程愉快！** 🎉🎉🎉
 
-<!-- TEMPLATE (ZH) END: STANDARD PROJECT FOOTER -->
-
----
-
-## GitHub 标星点赞
-
-[![Stargazers](https://starchart.cc/yylego/erero.svg?variant=adaptive)](https://starchart.cc/yylego/erero)
+<!-- TEMPLATE (ZH) CLOSE: STANDARD PROJECT FOOTER -->

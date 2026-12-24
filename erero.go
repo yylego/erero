@@ -1,136 +1,110 @@
-// Package erero provides err handling with auto context and location logging
-// Wraps errors with stack traces and logs them using configurable settings
-// Avoids naming conflicts with Go standard errors package and famous err handling packages
-// Integrates seamlessly with zap logging engine providing structured output
+// Package erero creates, wraps and joins errors. Each function logs failures once at ERROR.
+// Without a cause to report, Ero, WithMessage, WithMessagef, Wro, Wrap, Wrapf and Join return `nil` and log nothing.
+// With zap.AddCaller, the log points to the line that calls erero.
+// Use the standard errors.Is and errors.As functions to inspect the chain.
 //
-// erero 提供带有自动上下文和位置记录的错误处理
-// 用堆栈跟踪包装错误并使用可配置的日志级别记录它们
-// 避免与 Go 标准 errors 包和流行错误处理包的命名冲突
-// 与 zap 日志记录器无缝集成以进行结构化错误记录
+// erero 用于创建、包装和合并错误。每次调用返回非空错误时，记录一条 ERROR 日志。
+// Ero、WithMessage、WithMessagef、Wro、Wrap、Wrapf 和 Join 没有收到错误时返回 `nil`，不记录日志。
+// 启用 zap.AddCaller 后，日志指向调用 erero 的那一行。
+// 用标准库的 errors.Is 和 errors.As 检查错误链。
 package erero
 
-// Ero logs the provided err and returns it
-// Auto records err with stack trace context
-//
-// Ero 记录提供的错误并返回它
-// 自动记录带有堆栈跟踪上下文的错误
+import (
+	stderrors "errors"
+	"fmt"
+
+	"github.com/pkg/errors"
+	"github.com/yylego/zaplog"
+	"go.uber.org/zap"
+)
+
+// Ero logs err and returns it unchanged.
+// Ero 记录错误并原样返回
 func Ero(err error) error {
-	return ero.Ero(err)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.Ero", zap.Error(err))
+	}
+	return err
 }
 
-// New creates a new err with the given message and logs it
-// Auto records err with stack trace context
-//
-// New 使用给定消息创建新错误并记录它
-// 自动记录带有堆栈跟踪上下文的错误
+// New turns a message into a failure with a stack trace and logs it.
+// New 用消息生成带堆栈的错误并记录它
 func New(message string) error {
-	return ero.New(message)
+	err := errors.New(message)
+	zaplog.LOGS.Skip1.Error("erero.New", zap.Error(err))
+	return err
 }
 
-// WithMessage annotates the provided err with a custom message and logs it
-// Auto records err with enhanced context
+// Errorf uses fmt.Errorf, adds a stack trace and logs the result. Each %w wraps its argument.
+// The log shows the stack of this line. Use Wrap to also show the stack that the cause carries.
 //
-// WithMessage 用自定义消息注释提供的错误并记录它
-// 自动记录带有增强上下文的错误
+// Errorf 用 fmt.Errorf 构造错误，附上堆栈并记录日志。每个 %w 对应的错误都保留在错误链中。
+// 日志里是调用这一行的堆栈。要同时打印原始错误自带的堆栈，用 Wrap。
+func Errorf(format string, args ...any) error {
+	err := errors.WithStack(fmt.Errorf(format, args...))
+	zaplog.LOGS.Skip1.Error("erero.Errorf", zap.Error(err))
+	return err
+}
+
+// WithMessage adds context and logs the result without adding a stack trace.
+// WithMessage 给错误补充上下文并记录日志，不额外采集堆栈。
 func WithMessage(err error, message string) error {
-	return ero.WithMessage(err, message)
+	err = errors.WithMessage(err, message)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.WithMessage", zap.Error(err))
+	}
+	return err
 }
 
-// WithMessagef annotates the provided err with a formatted message and logs it
-// Auto records err with formatted context
-//
-// WithMessagef 用格式化消息注释提供的错误并记录它
-// 自动记录带有格式化上下文的错误
-func WithMessagef(err error, format string, args ...interface{}) error {
-	return ero.WithMessagef(err, format, args...)
+// WithMessagef adds formatted context and logs the result without adding a stack trace.
+// WithMessagef 给错误补充格式化的上下文并记录日志，不额外采集堆栈。
+func WithMessagef(err error, format string, args ...any) error {
+	err = errors.WithMessagef(err, format, args...)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.WithMessagef", zap.Error(err))
+	}
+	return err
 }
 
-// Errorf creates a new formatted err and logs it
-// Auto records err with stack trace context
-//
-// Errorf 创建新的格式化错误并记录它
-// 自动记录带有堆栈跟踪上下文的错误
-func Errorf(format string, args ...interface{}) error {
-	return ero.Errorf(format, args...)
-}
-
-// Is checks if the provided err matches the target
-// Standard err comparison without logging
-//
-// Is 检查提供的错误是否与目标错误匹配
-// 标准错误比较不记录日志
-func Is(err, target error) bool {
-	return ero.Is(err, target)
-}
-
-// Ise checks if the provided err matches the target with condition-based logging
-// Logs DEBUG when matching and ERROR otherwise
-//
-// Ise 检查提供的错误是否与目标错误匹配并条件记录日志
-// 匹配时记录 DEBUG，否则记录 ERROR
-func Ise(err, target error) bool {
-	return ero.Ise(err, target)
-}
-
-// As checks if the provided err can be cast to the target type
-// Standard err type assertion without logging
-//
-// As 检查提供的错误是否可转换为目标类型
-// 标准错误类型断言不记录日志
-func As(err error, target any) bool {
-	return ero.As(err, target)
-}
-
-// Ase checks if the provided err can be cast to the target type with condition-based logging
-// Logs DEBUG when casting succeeds and ERROR otherwise
-//
-// Ase 检查提供的错误是否可转换为目标类型并条件记录日志
-// 成功转换时记录 DEBUG，否则记录 ERROR
-func Ase(err error, target any) bool {
-	return ero.Ase(err, target)
-}
-
-// Wro annotates the provided err with a default "wrong" message and logs it
-// Quick shorthand to WithMessage with predefined message
-//
-// Wro 用默认的 "wrong" 消息注释提供的错误并记录它
-// 使用预定义消息的 WithMessage 便捷简写
+// Wro has the same effect as WithMessage(err, "wrong").
+// Wro 给错误加上消息 "wrong" 并记录它，是 WithMessage 的简写
 func Wro(err error) error {
-	return ero.Wro(err)
+	err = errors.WithMessage(err, "wrong")
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.Wro", zap.Error(err))
+	}
+	return err
 }
 
-// Wrap wraps the provided err with a message and logs it
-// Includes complete stack trace in wrapped err
-//
-// Wrap 用消息包装提供的错误并记录它
-// 在包装的错误中包含完整堆栈跟踪
+// Wrap adds context and a stack trace, then logs the result.
+// Wrap 给错误补充上下文和堆栈并记录日志。
 func Wrap(err error, message string) error {
-	return ero.Wrap(err, message)
+	err = errors.Wrap(err, message)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.Wrap", zap.Error(err))
+	}
+	return err
 }
 
-// Wrapf wraps the provided err with a formatted message and logs it
-// Includes complete stack trace in wrapped err
-//
-// Wrapf 用格式化消息包装提供的错误并记录它
-// 在包装的错误中包含完整堆栈跟踪
-func Wrapf(err error, format string, args ...interface{}) error {
-	return ero.Wrapf(err, format, args...)
+// Wrapf adds formatted context and a stack trace, then logs the result.
+// Wrapf 给错误补充格式化的上下文和堆栈并记录日志。
+func Wrapf(err error, format string, args ...any) error {
+	err = errors.Wrapf(err, format, args...)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.Wrapf", zap.Error(err))
+	}
+	return err
 }
 
-// Join combines multiple errors into one and logs it
-// Uses Go standard errors.Join with logging
+// Join uses errors.Join and logs the combined result once if it contains errors. Pass a slice as Join(errs...).
+// The log shows the messages without stack traces.
 //
-// Join 将多个错误合并为单个错误并记录它
-// 使用 Go 标准 errors.Join 并记录日志
+// Join 用标准库 errors.Join 合并错误，有错误时只记录一次。传切片时写 Join(errs...)。
+// 日志里只有各个错误的消息，不带堆栈。
 func Join(errs ...error) error {
-	return ero.Join(errs...)
-}
-
-// Joins combines a slice of errors into one and logs it
-// Quick wrapper to Join accepting err slices
-//
-// Joins 将错误切片合并为单个错误并记录它
-// 接受错误切片的 Join 便捷包装
-func Joins(errs []error) error {
-	return ero.Joins(errs)
+	err := stderrors.Join(errs...)
+	if err != nil {
+		zaplog.LOGS.Skip1.Error("erero.Join", zap.Error(err))
+	}
+	return err
 }

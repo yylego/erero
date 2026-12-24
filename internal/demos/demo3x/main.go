@@ -1,48 +1,42 @@
 package main
 
 import (
+	"errors"
 	"fmt"
-	"math/rand/v2"
 
 	"github.com/yylego/erero"
 )
 
 func validateAge(age int) error {
 	if age < 0 {
-		return erero.Errorf("invalid age: %d", age)
+		return fmt.Errorf("invalid age: %d", age)
 	}
 	if age < 18 {
-		return erero.New("age too young")
+		return errors.New("minimum age is 18")
 	}
 	return nil
 }
 
 func validateScore(score int) error {
 	if score < 0 || score > 100 {
-		return erero.Errorf("invalid score: %d", score)
+		return fmt.Errorf("invalid score: %d", score)
 	}
 	return nil
 }
 
 func processData(age, score int) error {
 	if err := validateAge(age); err != nil {
-		return erero.WithMessage(err, "age validation failed")
+		return erero.WithMessage(err, "validate age")
 	}
 	if err := validateScore(score); err != nil {
-		return erero.WithMessage(err, "score validation failed")
+		return erero.WithMessage(err, "validate score")
 	}
 	return nil
 }
 
 func main() {
-	age := rand.IntN(25)
-	score := rand.IntN(120)
-
-	fmt.Printf("Processing: age=%d, score=%d\n", age, score)
-
-	if err := processData(age, score); err != nil {
-		fmt.Printf("Error: %v\n", erero.Wro(err))
+	if err := processData(20, 105); err != nil {
 		return
 	}
-	fmt.Println("Data processed success")
+	fmt.Println("Data accepted")
 }

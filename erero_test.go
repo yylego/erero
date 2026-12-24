@@ -1,125 +1,137 @@
 package erero_test
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
 	"testing"
 
 	"github.com/pkg/errors"
 	"github.com/stretchr/testify/require"
 	"github.com/yylego/erero"
+	"github.com/yylego/zaplog"
+	"go.uber.org/zap"
+	"go.uber.org/zap/zapcore"
+	"go.uber.org/zap/zaptest/observer"
 )
 
-// TestEro verifies err logging and returning behavior
-// Expects err to be logged and returned unchanged
-//
-// TestEro 验证错误记录和返回行为
-// 期望错误被记录并原样返回
-func TestEro(t *testing.T) {
-	require.Error(t, erero.Ero(errors.New("abc")))
+// observeLogs captures the logs erero writes, and puts the logs back once the test ends
+// observeLogs 在测试期间捕获 erero 写出的日志
+func observeLogs(t *testing.T) *observer.ObservedLogs {
+	core, logs := observer.New(zapcore.DebugLevel)
+	saved := zaplog.LOGS
+	zaplog.LOGS = zaplog.NewSkipLogs(zap.New(core, zap.AddCaller()))
+	t.Cleanup(func() { zaplog.LOGS = saved })
+	return logs
 }
 
-// TestNew verifies new err creation with logging
-// Expects err to be created with stack trace and logged
-//
-// TestNew 验证带日志的新错误创建
-// 期望创建带有堆栈跟踪的错误并记录
-func TestNew(t *testing.T) {
-	require.Error(t, erero.New("wrong"))
-}
+// requireLogs checks the captured ERROR logs have these messages, each one pointing at this test file
+// requireLogs 检查捕获的 ERROR 日志依次是这些标题，并且每条都指向本测试文件
+func requireLogs(t *testing.T, logs *observer.ObservedLogs, messages ...string) {
+	_, path, _, ok := runtime.Caller(0)
+	require.True(t, ok)
 
-// TestIse verifies condition-based logging on err matching
-// When errors match, logs at DEBUG; otherwise logs at ERROR
-//
-// TestIse 验证基于错误匹配的条件日志
-// 当错误匹配时记录 DEBUG 级别日志，否则记录 ERROR 级别日志
-func TestIse(t *testing.T) {
-	var err = errors.New("wrong")
-
-	// When errors match, logs DEBUG
-	// 当错误匹配时，记录 DEBUG 级别日志
-	require.True(t, erero.Ise(err, err))
-
-	// When errors do not match, logs ERROR
-	// 当错误不匹配时，记录 ERROR 级别日志
-	require.False(t, erero.Ise(err, errors.New("wrong")))
-}
-
-// TestWro verifies shorthand err wrapping with default message
-// Wro() is equivalent to WithMessage() but saves code
-//
-// TestWro 验证带默认消息的简写错误包装
-// Wro() 等效于 WithMessage() 但节省代码
-func TestWro(t *testing.T) {
-	err := errors.New("abc")
-	require.Error(t, erero.WithMessage(err, "wrong"))
-
-	// Wro() is shorthand to WithMessage with "wrong"
-	// Wro() 是 WithMessage 带 "wrong" 的简写
-	require.Error(t, erero.Wro(err))
-}
-
-// TestWithMessage verifies err annotation with custom message
-// Expects err to be wrapped with message and logged
-//
-// TestWithMessage 验证带自定义消息的错误注释
-// 期望错误被消息包装并记录
-func TestWithMessage(t *testing.T) {
-	err := errors.New("abc")
-	require.Error(t, erero.WithMessage(err, "wrong"))
-}
-
-// TestWithMessagef verifies err annotation with formatted message
-// Expects err to be wrapped with formatted message and logged
-//
-// TestWithMessagef 验证带格式化消息的错误注释
-// 期望错误被格式化消息包装并记录
-func TestWithMessagef(t *testing.T) {
-	err := errors.New("abc")
-	require.Error(t, erero.WithMessagef(err, "wrong reason=%s", "reason"))
-}
-
-// TestWrap verifies err wrapping with stack trace
-// Expects err to be wrapped with message and complete stack trace
-//
-// TestWrap 验证带堆栈跟踪的错误包装
-// 期望错误被消息和完整堆栈跟踪包装
-func TestWrap(t *testing.T) {
-	err := errors.New("abc")
-	require.Error(t, erero.Wrap(err, "wrong"))
-}
-
-// TestWrapf verifies err wrapping with formatted message and stack trace
-// Expects err to be wrapped with formatted message and complete stack trace
-//
-// TestWrapf 验证带格式化消息和堆栈跟踪的错误包装
-// 期望错误被格式化消息和完整堆栈跟踪包装
-func TestWrapf(t *testing.T) {
-	err := errors.New("abc")
-	require.Error(t, erero.Wrapf(err, "wrong reason=%s", "reason"))
-}
-
-// TestJoin verifies combining multiple errors into one
-// Expects these errors to be joined and logged
-//
-// TestJoin 验证将多个错误合并为单个错误
-// 期望所有错误被合并并记录
-func TestJoin(t *testing.T) {
-	require.Error(t, erero.Join(
-		erero.New("abc"),
-		erero.New("xyz"),
-		erero.New("123"),
-	))
-}
-
-// TestJoins verifies combining err slice into one
-// Expects these errors in slice to be joined and logged
-//
-// TestJoins 验证将错误切片合并为单个错误
-// 期望切片中的所有错误被合并并记录
-func TestJoins(t *testing.T) {
-	var errs = []error{
-		erero.New("abc"),
-		erero.New("xyz"),
-		erero.New("123"),
+	entries := logs.TakeAll()
+	require.Len(t, entries, len(messages))
+	for idx, item := range entries {
+		require.Equal(t, zapcore.ErrorLevel, item.Level)
+		require.Equal(t, messages[idx], item.Message)
+		require.Equal(t, path, item.Caller.File)
 	}
-	require.Error(t, erero.Joins(errs))
+}
+
+// statMissing stats a file that is not there, giving a genuine error
+// statMissing 查看一个不存在的文件，得到一个真实的错误
+func statMissing(t *testing.T) error {
+	_, err := os.Stat(filepath.Join(t.TempDir(), "missing.txt"))
+	return err
+}
+
+func TestEro(t *testing.T) {
+	logs := observeLogs(t)
+
+	cause := statMissing(t)
+	require.Same(t, cause, erero.Ero(cause))
+	require.NoError(t, erero.Ero(nil))
+	requireLogs(t, logs, "erero.Ero")
+}
+
+func TestNew(t *testing.T) {
+	logs := observeLogs(t)
+
+	require.EqualError(t, erero.New("wrong"), "wrong")
+	require.EqualError(t, erero.Errorf("wrong code=%d", 3), "wrong code=3")
+	requireLogs(t, logs, "erero.New", "erero.Errorf")
+}
+
+func TestErrorf(t *testing.T) {
+	logs := observeLogs(t)
+
+	_, cause := os.Stat(filepath.Join(t.TempDir(), "config.json"))
+	require.ErrorIs(t, cause, fs.ErrNotExist)
+	_, path, line, ok := runtime.Caller(0)
+	err := erero.Errorf("read config: %w", cause)
+	require.True(t, ok)
+	require.EqualError(t, err, "read config: "+cause.Error())
+	require.ErrorIs(t, err, cause)
+	require.ErrorIs(t, err, fs.ErrNotExist)
+	var stack interface {
+		StackTrace() errors.StackTrace
+	}
+	require.ErrorAs(t, err, &stack)
+	require.NotEmpty(t, stack.StackTrace())
+
+	entries := logs.TakeAll()
+	require.Len(t, entries, 1)
+	require.Equal(t, zapcore.ErrorLevel, entries[0].Level)
+	require.Equal(t, path, entries[0].Caller.File)
+	require.Equal(t, line+1, entries[0].Caller.Line)
+	require.Equal(t, err.Error(), entries[0].ContextMap()["error"])
+
+	_, parseCause := strconv.Atoi("ten")
+	require.ErrorIs(t, parseCause, strconv.ErrSyntax)
+	err = erero.Errorf("config: %w, count: %w", cause, parseCause)
+	require.EqualError(t, err, "config: "+cause.Error()+", count: "+parseCause.Error())
+	require.ErrorIs(t, err, cause)
+	require.ErrorIs(t, err, parseCause)
+	requireLogs(t, logs, "erero.Errorf")
+}
+
+func TestWithMessage(t *testing.T) {
+	logs := observeLogs(t)
+
+	cause := statMissing(t)
+	err := erero.WithMessage(cause, "read config")
+	require.EqualError(t, err, "read config: "+cause.Error())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	require.EqualError(t, erero.WithMessagef(cause, "read %s", "config"), "read config: "+cause.Error())
+	require.EqualError(t, erero.Wro(cause), "wrong: "+cause.Error())
+	require.NoError(t, erero.WithMessage(nil, "read config"))
+	requireLogs(t, logs, "erero.WithMessage", "erero.WithMessagef", "erero.Wro")
+}
+
+func TestWrap(t *testing.T) {
+	logs := observeLogs(t)
+
+	cause := statMissing(t)
+	err := erero.Wrap(cause, "read config")
+	require.EqualError(t, err, "read config: "+cause.Error())
+	require.ErrorIs(t, err, fs.ErrNotExist)
+
+	require.EqualError(t, erero.Wrapf(cause, "read %s", "config"), "read config: "+cause.Error())
+	require.NoError(t, erero.Wrap(nil, "read config"))
+	requireLogs(t, logs, "erero.Wrap", "erero.Wrapf")
+}
+
+func TestJoin(t *testing.T) {
+	logs := observeLogs(t)
+
+	cause := statMissing(t)
+	require.ErrorIs(t, erero.Join(nil, cause), fs.ErrNotExist)
+	require.ErrorIs(t, erero.Join([]error{cause, nil}...), fs.ErrNotExist)
+	require.NoError(t, erero.Join(nil, nil))
+	requireLogs(t, logs, "erero.Join", "erero.Join")
 }
